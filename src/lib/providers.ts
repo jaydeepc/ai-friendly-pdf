@@ -21,7 +21,7 @@ export interface PagePayload {
 const MODELS = {
   openai: () => process.env.OPENAI_MODEL || "gpt-4o",
   gemini: () => process.env.GEMINI_MODEL || "gemini-2.5-flash",
-  anthropic: () => process.env.ANTHROPIC_MODEL || "claude-opus-4-8",
+  anthropic: () => process.env.ANTHROPIC_MODEL || "claude-opus-4-6",
 };
 
 export function configuredProviders(): {
