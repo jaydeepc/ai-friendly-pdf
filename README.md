@@ -1,36 +1,67 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# AgentReady — AI-Friendly PDF Converter
 
-## Getting Started
+**By Piramal Finance.** Convert investor-relations results presentations into
+machine-readable editions that AI research agents can consume accurately.
 
-First, run the development server:
+Slide decks encode meaning spatially — position, colour, proximity, chart
+geometry. PDF text extractors flatten that into a token stream in whatever
+order the layout engine emits, so an AI reading the raw PDF can pair the right
+number with the wrong year. AgentReady renders every page, has a vision model
+transcribe every chart into labeled data (numbers exactly as printed, nothing
+guessed, uncertainties flagged), and assembles a canonical Markdown / plain
+text / JSON edition for Investor Relations to review and publish.
+
+## Stack
+
+- **Next.js 16 (App Router) + TypeScript + Tailwind v4 + framer-motion**
+- **pdf.js** renders PDF pages client-side (decks never touch server storage)
+- API routes call the configured vision model server-side:
+  **Google Gemini, OpenAI, or Anthropic Claude** — keys live in `.env`
+- Demo mode works with no keys (titles + raw figures only, clearly labeled)
+
+## Quickstart
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env   # add at least one provider key
+npm run dev            # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`.env`:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Variable | Purpose | Default model |
+|---|---|---|
+| `GEMINI_API_KEY` | Google Gemini vision | `gemini-2.5-flash` (`GEMINI_MODEL` to override) |
+| `OPENAI_API_KEY` | OpenAI vision | `gpt-4o` (`OPENAI_MODEL`) |
+| `ANTHROPIC_API_KEY` | Anthropic Claude vision | `claude-opus-4-8` (`ANTHROPIC_MODEL`) |
+| `DEFAULT_PROVIDER` | Preselected engine (`gemini`/`openai`/`anthropic`/`mock`) | `gemini` |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## How it works
 
-## Learn More
+1. **Browser**: pdf.js renders each page to a JPEG + extracts the raw text
+   layer (used only to double-check digits, never for structure).
+2. **`POST /api/extract`** (per page): the vision model returns strict JSON —
+   narrative, KPIs, every chart as `x_labels × series`, tables, footnotes, and
+   `flags` for anything unreadable/ambiguous. Values are transcribed exactly
+   as printed (₹, %, ~, ranges, Indian digit grouping preserved).
+3. **Browser** assembles the outputs: `deck.ai.md` (canonical), `deck.ai.txt`
+   (prose edition), `deck.ai.json` (raw structured data), plus a review-flags
+   panel for IR sign-off.
 
-To learn more about Next.js, take a look at the following resources:
+## Publishing workflow (recommended)
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+1. Convert the deck; fix/verify every flagged item with IR.
+2. Publish `*.ai.md` next to the PDF on your IR page.
+3. Reference it from `llms.txt` on your website so agents can discover it.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Notes for operators
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- Keys are server-side only; the browser never sees them.
+- A results deck is price-sensitive before announcement (UPSI). Run
+  conversions **after** publication, or self-host and use zero-retention API
+  tiers with provider agreements that fit your compliance posture.
+- Output is always a **draft pending IR review** — the file header says so and
+  the converter surfaces per-slide flags.
+- Replace the placeholder logo in `src/components/Logo.tsx` with the official
+  asset when available.
+- The landing-page imagery lives in `public/img/` (generated; swap freely).
