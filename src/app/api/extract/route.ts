@@ -54,7 +54,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const slide = await extractPage(provider, {
+    const model = typeof body?.model === "string" ? body.model : "";
+    const slide = await extractPage(provider, model, {
       pageNumber,
       imageB64,
       mediaType,

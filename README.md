@@ -29,13 +29,17 @@ npm run dev            # http://localhost:3000
 
 `.env`:
 
-| Variable | Purpose | Default model |
-|---|---|---|
-| `GEMINI_API_KEY` | Google Gemini vision | `gemini-2.5-flash` (`GEMINI_MODEL` to override) |
-| `OPENAI_API_KEY` | OpenAI vision | `gpt-4o` (`OPENAI_MODEL`) |
-| `ANTHROPIC_API_KEY` | Anthropic Claude vision | `claude-opus-4-6` (`ANTHROPIC_MODEL`) |
-| `DEFAULT_PROVIDER` | Preselected engine (`gemini`/`openai`/`anthropic`/`mock`) | `gemini` |
-| `CONVERT_PASSWORD` | Shared access code required to convert (empty = gate off). Enforced server-side. | — |
+| Variable | Purpose |
+|---|---|
+| `GEMINI_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | Enable that provider's models in the UI picker |
+| `DEFAULT_PROVIDER` | Preselected engine (`gemini`/`openai`/`anthropic`/`mock`) |
+| `GEMINI_MODEL` / `OPENAI_MODEL` / `ANTHROPIC_MODEL` | Optional: add a custom model to the picker and make it default |
+| `CONVERT_PASSWORD` | Shared access code required to convert (empty = gate off). Enforced server-side. |
+
+**Model picker** (validated server-side; cheapest preselected). Rough cost for a
+56-page deck: Gemini 2.5 Flash-Lite ≈ $0.05 · Flash ≈ $0.25 · GPT-4.1 mini ≈
+$0.25 · Claude Haiku 4.5 ≈ $0.6 · Claude Sonnet 5 ≈ $1.5–2 · Gemini 2.5 Pro ≈
+$1.5 · Claude Opus 4.6/4.8 ≈ $3+.
 
 ## How it works
 

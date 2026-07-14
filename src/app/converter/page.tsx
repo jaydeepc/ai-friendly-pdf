@@ -38,6 +38,7 @@ const ACCESS_DENIED = "ACCESS_DENIED";
 async function extractViaApi(
   page: RenderedPage,
   provider: Provider,
+  model: string,
   accessCode: string,
 ): Promise<SlideExtract> {
   let lastError = "";
@@ -48,6 +49,7 @@ async function extractViaApi(
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           provider,
+          model,
           accessCode,
           pageNumber: page.number,
           imageB64: page.imageB64,
@@ -69,7 +71,10 @@ async function extractViaApi(
 
 export default function ConverterPage() {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
-  const [provider, setProvider] = useState<Provider>("mock");
+  const [engine, setEngine] = useState<{ provider: Provider; model: string }>({
+    provider: "mock",
+    model: "builtin-mock",
+  });
   const [phase, setPhase] = useState<Phase>("idle");
   const [fileName, setFileName] = useState("");
   const [pages, setPages] = useState<PageState[]>([]);
@@ -96,8 +101,10 @@ export default function ConverterPage() {
     fetch("/api/providers")
       .then((r) => r.json())
       .then((d) => {
-        setProviders(d.providers ?? []);
-        setProvider(d.defaultProvider ?? "mock");
+        const provs: ProviderInfo[] = d.providers ?? [];
+        setProviders(provs);
+        const def = provs.find((p) => p.id === (d.defaultProvider ?? "mock"));
+        if (def) setEngine({ provider: def.id, model: def.defaultModel });
       })
       .catch(() => setGlobalError("Could not load provider configuration."));
   }, []);
@@ -151,7 +158,12 @@ export default function ConverterPage() {
               updatePage(idx, { status: "rendering" });
               const rendered = await renderPage(doc, idx + 1);
               updatePage(idx, { status: "extracting", thumbUrl: rendered.thumbUrl });
-              const slide = await extractViaApi(rendered, provider, code);
+              const slide = await extractViaApi(
+                rendered,
+                engine.provider,
+                engine.model,
+                code,
+              );
               results[idx] = slide;
               updatePage(idx, {
                 status: "done",
@@ -183,12 +195,11 @@ export default function ConverterPage() {
           return;
         }
 
-        const info = providers.find((p) => p.id === provider);
         const meta: DeckMeta = {
           sourceName: name,
           pageCount: n,
-          provider,
-          model: info?.model ?? "unknown",
+          provider: engine.provider,
+          model: engine.model,
           generatedAt: new Date().toISOString().slice(0, 19) + "Z",
         };
         const finalSlides = results.filter(Boolean) as SlideExtract[];
@@ -203,7 +214,7 @@ export default function ConverterPage() {
         setPhase("idle");
       }
     },
-    [provider, providers, updatePage],
+    [engine, updatePage],
   );
 
   const startConversion = useCallback(
@@ -259,7 +270,8 @@ export default function ConverterPage() {
     [slides],
   );
 
-  const providerInfo = providers.find((p) => p.id === provider);
+  const providerInfo = providers.find((p) => p.id === engine.provider);
+  const modelInfo = providerInfo?.models.find((m) => m.id === engine.model);
   const busy = phase === "working";
   const baseName = fileName.replace(/\.pdf$/i, "") || "deck";
 
@@ -283,17 +295,35 @@ export default function ConverterPage() {
             </label>
             <select
               id="provider"
-              value={provider}
+              value={`${engine.provider}|${engine.model}`}
               disabled={busy}
-              onChange={(e) => setProvider(e.target.value as Provider)}
-              className="rounded-lg border border-skysoft-300/25 bg-navy-900 px-3 py-2 text-sm font-medium text-white outline-none focus:border-flame-400"
+              onChange={(e) => {
+                const [p, m] = e.target.value.split("|");
+                setEngine({ provider: p as Provider, model: m });
+              }}
+              className="max-w-72 rounded-lg border border-skysoft-300/25 bg-navy-900 px-3 py-2 text-sm font-medium text-white outline-none focus:border-flame-400"
             >
-              {providers.map((p) => (
-                <option key={p.id} value={p.id} disabled={!p.configured}>
-                  {p.label}
-                  {p.configured ? "" : " — no key in .env"}
-                </option>
-              ))}
+              {providers
+                .filter((p) => p.id !== "mock")
+                .map((p) => (
+                  <optgroup
+                    key={p.id}
+                    label={`${p.label}${p.configured ? "" : " — no key in .env"}`}
+                  >
+                    {p.models.map((m) => (
+                      <option
+                        key={m.id}
+                        value={`${p.id}|${m.id}`}
+                        disabled={!p.configured}
+                      >
+                        {m.label} · {m.hint} ({m.cost})
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              <optgroup label="No key needed">
+                <option value="mock|builtin-mock">Demo mode (free, structure only)</option>
+              </optgroup>
             </select>
           </div>
         </div>
@@ -309,10 +339,13 @@ export default function ConverterPage() {
           <p className="mt-2 max-w-2xl text-sm text-skysoft-200/80">
             Each slide is read by{" "}
             <span className="font-semibold text-white">
-              {providerInfo?.label ?? "…"}
+              {modelInfo?.label ?? providerInfo?.label ?? "…"}
             </span>
-            {providerInfo && providerInfo.id !== "mock" && (
-              <span className="text-skysoft-300/70"> ({providerInfo.model})</span>
+            {modelInfo && engine.provider !== "mock" && (
+              <span className="text-skysoft-300/70">
+                {" "}
+                · {modelInfo.hint} · cost {modelInfo.cost}
+              </span>
             )}
             . Output: Markdown, plain text, and JSON — anything uncertain is
             flagged.

@@ -47,11 +47,19 @@ export interface SlideExtract {
   error?: string | null;
 }
 
+export interface ModelOption {
+  id: string;
+  label: string;
+  hint: string; // "cheapest" | "best value" | "highest quality" | ...
+  cost: "$" | "$$" | "$$$";
+}
+
 export interface ProviderInfo {
   id: Provider;
   label: string;
   configured: boolean;
-  model: string;
+  models: ModelOption[];
+  defaultModel: string;
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */

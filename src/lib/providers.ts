@@ -6,6 +6,7 @@
 import { SYSTEM_PROMPT, userPrompt } from "./prompt";
 import {
   normalizeSlide,
+  type ModelOption,
   type Provider,
   type ProviderInfo,
   type SlideExtract,
@@ -18,21 +19,71 @@ export interface PagePayload {
   rawText: string;
 }
 
-const MODELS = {
-  openai: () => process.env.OPENAI_MODEL || "gpt-4o",
-  gemini: () => process.env.GEMINI_MODEL || "gemini-2.5-flash",
-  anthropic: () => process.env.ANTHROPIC_MODEL || "claude-opus-4-6",
+/** Curated, server-validated model options per provider (cheapest first). */
+const CATALOG: Record<Exclude<Provider, "mock">, ModelOption[]> = {
+  gemini: [
+    { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite", hint: "cheapest", cost: "$" },
+    { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash", hint: "best value", cost: "$" },
+    { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro", hint: "highest quality", cost: "$$" },
+  ],
+  openai: [
+    { id: "gpt-4o-mini", label: "GPT-4o mini", hint: "cheapest", cost: "$" },
+    { id: "gpt-4.1-mini", label: "GPT-4.1 mini", hint: "best value", cost: "$" },
+    { id: "gpt-4.1", label: "GPT-4.1", hint: "higher quality", cost: "$$" },
+  ],
+  anthropic: [
+    { id: "claude-haiku-4-5", label: "Claude Haiku 4.5", hint: "cheapest", cost: "$" },
+    { id: "claude-sonnet-5", label: "Claude Sonnet 5", hint: "best value", cost: "$$" },
+    { id: "claude-opus-4-6", label: "Claude Opus 4.6", hint: "high quality", cost: "$$$" },
+    { id: "claude-opus-4-8", label: "Claude Opus 4.8", hint: "max quality", cost: "$$$" },
+  ],
 };
+
+const ENV_OVERRIDE: Record<Exclude<Provider, "mock">, string | undefined> = {
+  gemini: process.env.GEMINI_MODEL,
+  openai: process.env.OPENAI_MODEL,
+  anthropic: process.env.ANTHROPIC_MODEL,
+};
+
+function modelsFor(provider: Exclude<Provider, "mock">): ModelOption[] {
+  const models = [...CATALOG[provider]];
+  const override = (ENV_OVERRIDE[provider] || "").trim();
+  if (override && !models.some((m) => m.id === override)) {
+    models.push({ id: override, label: override, hint: "custom (from env)", cost: "$$" });
+  }
+  return models;
+}
+
+function defaultModelFor(provider: Exclude<Provider, "mock">): string {
+  const override = (ENV_OVERRIDE[provider] || "").trim();
+  return override || CATALOG[provider][0].id; // cheapest first = default
+}
+
+export function resolveModel(provider: Provider, requested: string): string {
+  if (provider === "mock") return "builtin-mock";
+  const allowed = modelsFor(provider);
+  const wanted = (requested || "").trim();
+  if (!wanted) return defaultModelFor(provider);
+  const found = allowed.find((m) => m.id === wanted);
+  if (!found) throw new Error(`Model "${wanted}" is not enabled for ${provider}`);
+  return found.id;
+}
 
 export function configuredProviders(): {
   providers: ProviderInfo[];
   defaultProvider: Provider;
 } {
   const providers: ProviderInfo[] = [
-    { id: "gemini", label: "Google Gemini", configured: !!process.env.GEMINI_API_KEY, model: MODELS.gemini() },
-    { id: "openai", label: "OpenAI", configured: !!process.env.OPENAI_API_KEY, model: MODELS.openai() },
-    { id: "anthropic", label: "Anthropic Claude", configured: !!process.env.ANTHROPIC_API_KEY, model: MODELS.anthropic() },
-    { id: "mock", label: "Demo mode (no AI key)", configured: true, model: "builtin-mock" },
+    { id: "gemini", label: "Google Gemini", configured: !!process.env.GEMINI_API_KEY, models: modelsFor("gemini"), defaultModel: defaultModelFor("gemini") },
+    { id: "openai", label: "OpenAI", configured: !!process.env.OPENAI_API_KEY, models: modelsFor("openai"), defaultModel: defaultModelFor("openai") },
+    { id: "anthropic", label: "Anthropic Claude", configured: !!process.env.ANTHROPIC_API_KEY, models: modelsFor("anthropic"), defaultModel: defaultModelFor("anthropic") },
+    {
+      id: "mock",
+      label: "Demo mode",
+      configured: true,
+      models: [{ id: "builtin-mock", label: "Demo mode (no AI)", hint: "free, structure only", cost: "$" }],
+      defaultModel: "builtin-mock",
+    },
   ];
   const requested = (process.env.DEFAULT_PROVIDER || "").toLowerCase() as Provider;
   const isUsable = (id: string) =>
@@ -103,14 +154,14 @@ async function readError(res: Response): Promise<never> {
 
 /* -------------------------------- providers ------------------------------- */
 
-async function callOpenAI(page: PagePayload): Promise<unknown> {
+async function callOpenAI(model: string, page: PagePayload): Promise<unknown> {
   const key = process.env.OPENAI_API_KEY;
   if (!key) throw new ProviderError("OPENAI_API_KEY is not configured", false);
   const res = await postJson(
     "https://api.openai.com/v1/chat/completions",
     { authorization: `Bearer ${key}` },
     {
-      model: MODELS.openai(),
+      model,
       messages: [
         { role: "system", content: SYSTEM_PROMPT },
         {
@@ -132,10 +183,9 @@ async function callOpenAI(page: PagePayload): Promise<unknown> {
   return parseModelJson(data?.choices?.[0]?.message?.content ?? "");
 }
 
-async function callGemini(page: PagePayload): Promise<unknown> {
+async function callGemini(model: string, page: PagePayload): Promise<unknown> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new ProviderError("GEMINI_API_KEY is not configured", false);
-  const model = MODELS.gemini();
   const res = await postJson(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
     {},
@@ -161,14 +211,14 @@ async function callGemini(page: PagePayload): Promise<unknown> {
   return parseModelJson(text);
 }
 
-async function callAnthropic(page: PagePayload): Promise<unknown> {
+async function callAnthropic(model: string, page: PagePayload): Promise<unknown> {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) throw new ProviderError("ANTHROPIC_API_KEY is not configured", false);
   const res = await postJson(
     "https://api.anthropic.com/v1/messages",
     { "x-api-key": key, "anthropic-version": "2023-06-01" },
     {
-      model: MODELS.anthropic(),
+      model,
       max_tokens: 16000,
       system: SYSTEM_PROMPT,
       messages: [
@@ -247,9 +297,11 @@ function mockExtract(page: PagePayload): SlideExtract {
 
 export async function extractPage(
   provider: Provider,
+  requestedModel: string,
   page: PagePayload,
 ): Promise<SlideExtract> {
   if (provider === "mock") return mockExtract(page);
+  const model = resolveModel(provider, requestedModel); // throws on unknown model
   const call =
     provider === "openai"
       ? callOpenAI
@@ -259,6 +311,6 @@ export async function extractPage(
           ? callAnthropic
           : null;
   if (!call) throw new Error(`Unknown provider: ${provider}`);
-  const raw = await withRetries(() => call(page));
+  const raw = await withRetries(() => call(model, page));
   return normalizeSlide(raw, page.pageNumber);
 }
