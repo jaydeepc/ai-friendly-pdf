@@ -17,6 +17,18 @@ export async function POST(req: NextRequest) {
       typeof body?.mediaType === "string" ? body.mediaType : "image/jpeg";
     const rawText = typeof body?.rawText === "string" ? body.rawText : "";
 
+    const required = (process.env.CONVERT_PASSWORD || "").trim();
+    if (required) {
+      const given =
+        typeof body?.accessCode === "string" ? body.accessCode.trim() : "";
+      if (given !== required) {
+        return NextResponse.json(
+          { ok: false, error: "Invalid access code" },
+          { status: 401 },
+        );
+      }
+    }
+
     if (!PROVIDERS.includes(provider)) {
       return NextResponse.json(
         { ok: false, error: `Unknown provider "${String(provider)}"` },

@@ -33,9 +33,12 @@ function download(name: string, content: string, mime: string) {
   URL.revokeObjectURL(url);
 }
 
+const ACCESS_DENIED = "ACCESS_DENIED";
+
 async function extractViaApi(
   page: RenderedPage,
   provider: Provider,
+  accessCode: string,
 ): Promise<SlideExtract> {
   let lastError = "";
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -45,17 +48,20 @@ async function extractViaApi(
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           provider,
+          accessCode,
           pageNumber: page.number,
           imageB64: page.imageB64,
           mediaType: page.mediaType,
           rawText: page.rawText,
         }),
       });
+      if (res.status === 401) throw new Error(ACCESS_DENIED);
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
       return data.slide as SlideExtract;
     } catch (e) {
       lastError = e instanceof Error ? e.message : String(e);
+      if (lastError === ACCESS_DENIED) break;
     }
   }
   throw new Error(lastError);
@@ -76,6 +82,15 @@ export default function ConverterPage() {
   const inputRef = useRef<HTMLInputElement>(null);
   const startedAt = useRef(0);
   const [elapsed, setElapsed] = useState(0);
+  const [accessCode, setAccessCode] = useState("");
+  const [askCode, setAskCode] = useState(false);
+  const [codeDraft, setCodeDraft] = useState("");
+  const pendingRef = useRef<{ buf: ArrayBuffer; name: string } | null>(null);
+  const abortRef = useRef(false);
+
+  useEffect(() => {
+    setAccessCode(sessionStorage.getItem("agentready_code") ?? "");
+  }, []);
 
   useEffect(() => {
     fetch("/api/providers")
@@ -105,7 +120,8 @@ export default function ConverterPage() {
   }, []);
 
   const processBuffer = useCallback(
-    async (buf: ArrayBuffer, name: string) => {
+    async (buf: ArrayBuffer, name: string, code: string) => {
+      abortRef.current = false;
       setGlobalError(null);
       setOutputs(null);
       setFileName(name);
@@ -128,13 +144,14 @@ export default function ConverterPage() {
         let cursor = 0;
         const worker = async () => {
           while (true) {
+            if (abortRef.current) return;
             const idx = cursor++;
             if (idx >= n) return;
             try {
               updatePage(idx, { status: "rendering" });
               const rendered = await renderPage(doc, idx + 1);
               updatePage(idx, { status: "extracting", thumbUrl: rendered.thumbUrl });
-              const slide = await extractViaApi(rendered, provider);
+              const slide = await extractViaApi(rendered, provider, code);
               results[idx] = slide;
               updatePage(idx, {
                 status: "done",
@@ -142,6 +159,10 @@ export default function ConverterPage() {
               });
             } catch (e) {
               const msg = e instanceof Error ? e.message : String(e);
+              if (msg === ACCESS_DENIED) {
+                abortRef.current = true;
+                return;
+              }
               results[idx] = errorSlide(idx + 1, msg);
               updatePage(idx, { status: "error", error: msg });
             }
@@ -151,6 +172,16 @@ export default function ConverterPage() {
         await Promise.all(
           Array.from({ length: Math.min(CONCURRENCY, n) }, () => worker()),
         );
+
+        if (abortRef.current) {
+          sessionStorage.removeItem("agentready_code");
+          setAccessCode("");
+          setPages([]);
+          setSlides([]);
+          setPhase("idle");
+          setGlobalError("Wrong access code — please try again.");
+          return;
+        }
 
         const info = providers.find((p) => p.id === provider);
         const meta: DeckMeta = {
@@ -175,6 +206,30 @@ export default function ConverterPage() {
     [provider, providers, updatePage],
   );
 
+  const startConversion = useCallback(
+    (buf: ArrayBuffer, name: string) => {
+      if (!accessCode) {
+        pendingRef.current = { buf, name };
+        setCodeDraft("");
+        setAskCode(true);
+        return;
+      }
+      void processBuffer(buf, name, accessCode);
+    },
+    [accessCode, processBuffer],
+  );
+
+  const unlock = useCallback(() => {
+    const code = codeDraft.trim();
+    if (!code) return;
+    sessionStorage.setItem("agentready_code", code);
+    setAccessCode(code);
+    setAskCode(false);
+    const p = pendingRef.current;
+    pendingRef.current = null;
+    if (p) void processBuffer(p.buf, p.name, code);
+  }, [codeDraft, processBuffer]);
+
   const handleFile = useCallback(
     async (file: File) => {
       if (!file.name.toLowerCase().endsWith(".pdf")) {
@@ -185,9 +240,9 @@ export default function ConverterPage() {
         setGlobalError("File larger than 60 MB — please split the deck.");
         return;
       }
-      await processBuffer(await file.arrayBuffer(), file.name);
+      startConversion(await file.arrayBuffer(), file.name);
     },
-    [processBuffer],
+    [startConversion],
   );
 
   const stats = useMemo(() => {
@@ -296,7 +351,8 @@ export default function ConverterPage() {
                 Drop your deck here
               </p>
               <p className="mt-1 text-sm text-skysoft-300/70">
-                Rendered in your browser — the file is never stored.
+                Rendered in your browser — the file is never stored. Access
+                code required.
               </p>
             </div>
             <button className="btn-primary" onClick={() => inputRef.current?.click()}>
@@ -497,6 +553,46 @@ export default function ConverterPage() {
           publishing.
         </p>
       </main>
+
+      {askCode && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/85 p-6"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="card w-full max-w-sm p-7 shadow-2xl">
+            <h2 className="text-lg font-bold text-white">Access code required</h2>
+            <p className="mt-1.5 text-sm text-skysoft-300/75">
+              Enter the code shared with you to convert decks.
+            </p>
+            <input
+              autoFocus
+              type="password"
+              value={codeDraft}
+              onChange={(e) => setCodeDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") unlock();
+              }}
+              placeholder="Access code"
+              className="mt-5 w-full rounded-lg border border-skysoft-300/25 bg-navy-900 px-4 py-3 text-sm text-white outline-none focus:border-flame-400"
+            />
+            <div className="mt-5 flex justify-end gap-3">
+              <button
+                className="btn-ghost !px-5 !py-2.5 text-sm"
+                onClick={() => {
+                  setAskCode(false);
+                  pendingRef.current = null;
+                }}
+              >
+                Cancel
+              </button>
+              <button className="btn-primary !px-5 !py-2.5 text-sm" onClick={unlock}>
+                Unlock &amp; convert
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

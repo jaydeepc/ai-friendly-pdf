@@ -35,6 +35,7 @@ npm run dev            # http://localhost:3000
 | `OPENAI_API_KEY` | OpenAI vision | `gpt-4o` (`OPENAI_MODEL`) |
 | `ANTHROPIC_API_KEY` | Anthropic Claude vision | `claude-opus-4-8` (`ANTHROPIC_MODEL`) |
 | `DEFAULT_PROVIDER` | Preselected engine (`gemini`/`openai`/`anthropic`/`mock`) | `gemini` |
+| `CONVERT_PASSWORD` | Shared access code required to convert (empty = gate off). Enforced server-side. | — |
 
 ## How it works
 
