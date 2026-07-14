@@ -22,9 +22,8 @@ export interface PagePayload {
 /** Curated, server-validated model options per provider (cheapest first). */
 const CATALOG: Record<Exclude<Provider, "mock">, ModelOption[]> = {
   gemini: [
-    { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite", hint: "cheapest", cost: "$" },
-    { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash", hint: "best value", cost: "$" },
-    { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro", hint: "highest quality", cost: "$$" },
+    { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", hint: "best value", cost: "$" },
+    { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro (preview)", hint: "highest quality", cost: "$$" },
   ],
   openai: [
     { id: "gpt-4o-mini", label: "GPT-4o mini", hint: "cheapest", cost: "$" },
@@ -200,7 +199,8 @@ async function callGemini(model: string, page: PagePayload): Promise<unknown> {
           ],
         },
       ],
-      generationConfig: { temperature: 0, responseMimeType: "application/json" },
+      // No forced temperature: Gemini 3 thinking models perform best at default.
+      generationConfig: { responseMimeType: "application/json" },
     },
   );
   if (!res.ok) await readError(res);
